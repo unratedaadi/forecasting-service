@@ -1,0 +1,65 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Production warehouse (PostgreSQL). Local dev falls back to the
+      # SQLite file + Parquet artifacts mounted below.
+      DATABASE_URL: postgresql://forecast:forecast@postgres:5432/forecasting
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  dashboard:
+    build: .
+    command: ["streamlit", "run", "dashboard/app.py",
+              "--server.address", "0.0.0.0", "--server.port", "8501",
+              "--server.headless", "true"]
+    ports:
+      - "8501:8501"
+    environment:
+      FORECAST_API_URL: http://api:8000
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    depends_on:
+      - api
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: forecast
+      POSTGRES_PASSWORD: forecast
+      POSTGRES_DB: forecasting
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forecast -d forecasting"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot end-to-end pipeline (generate -> train -> monitor):
+  #   docker compose --profile pipeline run --rm pipeline
+  pipeline:
+    build: .
+    profiles: ["pipeline"]
+    command: ["python", "scripts/run_pipeline.py"]
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
